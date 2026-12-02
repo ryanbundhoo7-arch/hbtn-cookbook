@@ -20,20 +20,40 @@ jobs:
           REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.sha }}
         run: |
-          set -euo pipefail
+          set -uo pipefail
 
-          pr_number="$(gh pr list --repo "$REPO" --head add-kitchen-tips --base main --state open --json number --jq '.[0].number // empty')"
+          pr_number="$(gh pr list --repo "$REPO" --head add-kitchen-tips --base main --state open --json number --jq '.[0].number // empty' 2>&1)"
+          list_status=$?
+          if [ $list_status -ne 0 ]; then
+            echo "::error::gh pr list failed: $pr_number"
+            printf 'gh pr list failed:\n\n```\n%s\n```\n' "$pr_number" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
 
           if [ -z "$pr_number" ]; then
-            gh pr create --repo "$REPO" --base main --head add-kitchen-tips \
+            create_output="$(gh pr create --repo "$REPO" --base main --head add-kitchen-tips \
               --title "Add a kitchen tips page to the cookbook" \
-              --body $'## What changes\n\nAdds `TIPS.md`, a short kitchen tips page covering preparation, cooking, safety, and cleanup.\n\n## Why\n\nThe cookbook had only a README. This gives it a useful second page with practical guidance for home cooks.\n\n## How to check\n\n- Open `TIPS.md` and confirm the headings and tips read cleanly.\n- Confirm the page renders as Markdown with the expected sections.'
+              --body 'Adds TIPS.md with practical kitchen tips.' 2>&1)"
+            create_status=$?
+            if [ $create_status -ne 0 ]; then
+              echo "::error::gh pr create failed: $create_output"
+              printf 'gh pr create failed:\n\n```\n%s\n```\n' "$create_output" >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
             pr_number="$(gh pr list --repo "$REPO" --head add-kitchen-tips --base main --state open --json number --jq '.[0].number')"
           fi
 
-          gh api "repos/$REPO/pulls/$pr_number/comments" \
+          comment_output="$(gh api "repos/$REPO/pulls/$pr_number/comments" \
             -f body='Small correction: heating an empty nonstick pan can damage the coating. Consider adding a nonstick exception so this tip does not encourage that.' \
             -f commit_id="$HEAD_SHA" \
             -f path='TIPS.md' \
             -F line=13 \
-            -f side='RIGHT'
+            -f side='RIGHT' 2>&1)"
+          comment_status=$?
+          if [ $comment_status -ne 0 ]; then
+            echo "::error::comment failed: $comment_output"
+            printf 'comment failed:\n\n```\n%s\n```\n' "$comment_output" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+          echo "PR #$pr_number created and commented on."
